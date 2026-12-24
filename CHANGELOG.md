@@ -1,4 +1,7 @@
 ### 2026/12/24
+Version "3.4.2" - Shorter loop on settings update 
+
+### 2026/12/24
 Version "3.4.1" - Merge Settings
 
 ### 2026/12/24

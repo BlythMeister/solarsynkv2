@@ -17,6 +17,7 @@ declare -A SENSOR_DATA
 declare curlError=0
 declare ServerAPIBearerToken=""
 declare HTTP_Connect_Type="http"
+declare SETTINGS_UPDATED=0
 
 # =============================================================================
 # Utility Functions
@@ -686,6 +687,7 @@ send_all_sensors_to_ha() {
 # =============================================================================
 
 handle_inverter_settings() {
+    SETTINGS_UPDATED=0
     log_message "SEPARATOR"
     log_message "INFO" "Reading settings entity -> solarsynk_inverter_settings"
     log_message "SEPARATOR"
@@ -760,7 +762,6 @@ handle_inverter_settings() {
                 ' settings.json 2>/dev/null)
             fi
 
-
             if [[ -z "$merged_payload" || "$merged_payload" == "null" ]]; then
                 log_message "WARN" "Could not merge with settings.json, falling back to raw helper payload"
                 merged_payload="$updates_json"
@@ -777,6 +778,7 @@ handle_inverter_settings() {
                 -d "$merged_payload")
             log_message "DEBUG" "Settings update response: $update_response"
             echo "$update_response" | jq -r '.'
+            SETTINGS_UPDATED=1
         fi
         
         # Clear settings to prevent repeated application
@@ -848,8 +850,13 @@ main_loop() {
             log_message "ERROR" "Data processing failed"
         fi
         
-        log_message "INFO" "All Done! Waiting ${CONFIG[Refresh_rate]} seconds to rinse and repeat"
-        sleep "${CONFIG[Refresh_rate]}"
+        if [[ $SETTINGS_UPDATED -eq 1 ]]; then
+            log_message "INFO" "Settings were updated — doing a quick 5-second recheck"
+            sleep 5
+        else
+            log_message "INFO" "All Done! Waiting ${CONFIG[Refresh_rate]} seconds to rinse and repeat"
+            sleep "${CONFIG[Refresh_rate]}"
+        fi
     done
 }
 
