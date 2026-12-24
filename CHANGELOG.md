@@ -1,3 +1,6 @@
+### 2026/12/24
+Version "3.4.0" - Merge Settings
+
 ### 2026/06/01
 Version "3.3.9" - REVERT setting update
 

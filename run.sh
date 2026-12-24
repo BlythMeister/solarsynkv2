@@ -719,15 +719,25 @@ handle_inverter_settings() {
                 return 1
             fi
 
-            log_message "INFO" "Applying settings update payload from helper as-is"
-            log_message "DEBUG" "Settings payload (compact): $updates_json"
+            local merged_payload
+            if [[ -f "settings.json" ]]; then
+                merged_payload=$(jq -c --argjson upd "$updates_json" '.data + $upd' settings.json 2>/dev/null)
+            fi
+
+            if [[ -z "$merged_payload" || "$merged_payload" == "null" ]]; then
+                log_message "WARN" "Could not merge with settings.json, falling back to raw helper payload"
+                merged_payload="$updates_json"
+            fi
+
+            log_message "INFO" "Applying merged settings update payload"
+            log_message "DEBUG" "Settings payload (compact): $merged_payload"
 
             local update_response
             update_response=$(curl -s -k -X POST \
                 -H "Content-Type: application/json" \
                 -H "authorization: Bearer $ServerAPIBearerToken" \
                 "https://api.sunsynk.net/api/v1/common/setting/${CONFIG[sunsynk_serial]}/set" \
-                -d "$updates_json")
+                -d "$merged_payload")
             log_message "DEBUG" "Settings update response: $update_response"
             echo "$update_response" | jq -r '.'
         fi
