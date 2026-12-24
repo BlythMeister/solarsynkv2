@@ -721,8 +721,45 @@ handle_inverter_settings() {
 
             local merged_payload
             if [[ -f "settings.json" ]]; then
-                merged_payload=$(jq -c --argjson upd "$updates_json" '.data + $upd' settings.json 2>/dev/null)
+                merged_payload=$(jq -c --argjson upd "$updates_json" '
+                  .data | {
+                    sn,
+                    safetyType,
+                    battMode,
+                    solarSell,
+                    pvMaxLimit,
+                    energyMode,
+                    peakAndVallery,
+                    sysWorkMode,
+                    sellTime1, sellTime2, sellTime3, sellTime4, sellTime5, sellTime6,
+                    sellTime1Pac, sellTime2Pac, sellTime3Pac, sellTime4Pac, sellTime5Pac, sellTime6Pac,
+                    cap1, cap2, cap3, cap4, cap5, cap6,
+                    sellTime1Volt, sellTime2Volt, sellTime3Volt, sellTime4Volt, sellTime5Volt, sellTime6Volt,
+                    sellTime1En, sellTime2En, sellTime3En, sellTime4En, sellTime5En, sellTime6En,
+                    zeroExportPower,
+                    solarMaxSellPower,
+                    gridPeakShaving,
+                    lowVoltCrossEn: "undefined",
+                    generatorStartCap,
+                    time1on: (if .time1on == "true" or .time1on == true then true else "false" end),
+                    time2on: (if .time2on == "true" or .time2on == true then true else "false" end),
+                    time3on: (if .time3on == "true" or .time3on == true then true else "false" end),
+                    time4on: (if .time4on == "true" or .time4on == true then true else "false" end),
+                    time5on: (if .time5on == "true" or .time5on == true then true else "false" end),
+                    time6on: (if .time6on == "true" or .time6on == true then true else "false" end),
+                    genTime1on, genTime2on, genTime3on, genTime4on, genTime5on, genTime6on,
+                    batteryLowCap,
+                    mondayOn: (.mondayOn == "true" or .mondayOn == true),
+                    tuesdayOn: (.tuesdayOn == "true" or .tuesdayOn == true),
+                    wednesdayOn: (.wednesdayOn == "true" or .wednesdayOn == true),
+                    thursdayOn: (.thursdayOn == "true" or .thursdayOn == true),
+                    fridayOn: (.fridayOn == "true" or .fridayOn == true),
+                    saturdayOn: (.saturdayOn == "true" or .saturdayOn == true),
+                    sundayOn: (.sundayOn == "true" or .sundayOn == true)
+                  } + $upd
+                ' settings.json 2>/dev/null)
             fi
+
 
             if [[ -z "$merged_payload" || "$merged_payload" == "null" ]]; then
                 log_message "WARN" "Could not merge with settings.json, falling back to raw helper payload"
