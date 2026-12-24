@@ -17,7 +17,6 @@ declare -A SENSOR_DATA
 declare curlError=0
 declare ServerAPIBearerToken=""
 declare HTTP_Connect_Type="http"
-declare SETTINGS_UPDATED=0
 
 # =============================================================================
 # Utility Functions
@@ -687,7 +686,6 @@ send_all_sensors_to_ha() {
 # =============================================================================
 
 handle_inverter_settings() {
-    SETTINGS_UPDATED=0
     log_message "SEPARATOR"
     log_message "INFO" "Reading settings entity -> solarsynk_inverter_settings"
     log_message "SEPARATOR"
@@ -704,7 +702,15 @@ handle_inverter_settings() {
         log_message "INFO" "Choose [Text] and name it [solarsynk_inverter_settings]"
         log_message "INFO" "Settings pushback system aborted. This is optional functionality."
         log_message "SEPARATOR"
-    else
+        return 0
+    fi
+
+    # Settings-only fast loop: reuses existing bearer token and local settings.json
+    # so multi-phase updates don't re-authenticate or re-fetch all 8 sensor endpoints.
+    local max_fast_loops=10
+    local fast_loop=0
+
+    while (( fast_loop < max_fast_loops )); do
         local inverter_updates
         inverter_updates=$(curl -s -k -X GET \
             -H "Authorization: Bearer ${CONFIG[HA_LongLiveToken]}" \
@@ -712,83 +718,100 @@ handle_inverter_settings() {
             "$HTTP_Connect_Type://${CONFIG[Home_Assistant_IP]}:${CONFIG[Home_Assistant_PORT]}/api/states/input_text.solarsynk_inverter_settings" | jq -r '.state')
         
         if [[ -z "$inverter_updates" || "$inverter_updates" == "null" ]]; then
-            log_message "INFO" "Helper entity has no value. No inverter settings will be changed."
-        else
-            local updates_json
-            updates_json=$(echo "$inverter_updates" | jq -c '.' 2>/dev/null)
-            if [[ -z "$updates_json" || "$updates_json" == "null" ]]; then
-                log_message "ERROR" "Settings helper value is not valid JSON. Skipping settings update."
-                return 1
+            if (( fast_loop == 0 )); then
+                log_message "INFO" "Helper entity has no value. No inverter settings will be changed."
+            else
+                log_message "INFO" "No more pending settings updates. Returning to normal refresh cycle."
             fi
-
-            local merged_payload
-            if [[ -f "settings.json" ]]; then
-                merged_payload=$(jq -c --argjson upd "$updates_json" '
-                  .data | {
-                    sn,
-                    safetyType,
-                    battMode,
-                    solarSell,
-                    pvMaxLimit,
-                    energyMode,
-                    peakAndVallery,
-                    sysWorkMode,
-                    sellTime1, sellTime2, sellTime3, sellTime4, sellTime5, sellTime6,
-                    sellTime1Pac, sellTime2Pac, sellTime3Pac, sellTime4Pac, sellTime5Pac, sellTime6Pac,
-                    cap1, cap2, cap3, cap4, cap5, cap6,
-                    sellTime1Volt, sellTime2Volt, sellTime3Volt, sellTime4Volt, sellTime5Volt, sellTime6Volt,
-                    sellTime1En, sellTime2En, sellTime3En, sellTime4En, sellTime5En, sellTime6En,
-                    zeroExportPower,
-                    solarMaxSellPower,
-                    gridPeakShaving,
-                    lowVoltCrossEn: "undefined",
-                    generatorStartCap,
-                    time1on: (if .time1on == "true" or .time1on == true then true else "false" end),
-                    time2on: (if .time2on == "true" or .time2on == true then true else "false" end),
-                    time3on: (if .time3on == "true" or .time3on == true then true else "false" end),
-                    time4on: (if .time4on == "true" or .time4on == true then true else "false" end),
-                    time5on: (if .time5on == "true" or .time5on == true then true else "false" end),
-                    time6on: (if .time6on == "true" or .time6on == true then true else "false" end),
-                    genTime1on, genTime2on, genTime3on, genTime4on, genTime5on, genTime6on,
-                    batteryLowCap,
-                    mondayOn: (.mondayOn == "true" or .mondayOn == true),
-                    tuesdayOn: (.tuesdayOn == "true" or .tuesdayOn == true),
-                    wednesdayOn: (.wednesdayOn == "true" or .wednesdayOn == true),
-                    thursdayOn: (.thursdayOn == "true" or .thursdayOn == true),
-                    fridayOn: (.fridayOn == "true" or .fridayOn == true),
-                    saturdayOn: (.saturdayOn == "true" or .saturdayOn == true),
-                    sundayOn: (.sundayOn == "true" or .sundayOn == true)
-                  } + $upd
-                ' settings.json 2>/dev/null)
-            fi
-
-            if [[ -z "$merged_payload" || "$merged_payload" == "null" ]]; then
-                log_message "WARN" "Could not merge with settings.json, falling back to raw helper payload"
-                merged_payload="$updates_json"
-            fi
-
-            log_message "INFO" "Applying merged settings update payload"
-            log_message "DEBUG" "Settings payload (compact): $merged_payload"
-
-            local update_response
-            update_response=$(curl -s -k -X POST \
-                -H "Content-Type: application/json" \
-                -H "authorization: Bearer $ServerAPIBearerToken" \
-                "https://api.sunsynk.net/api/v1/common/setting/${CONFIG[sunsynk_serial]}/set" \
-                -d "$merged_payload")
-            log_message "DEBUG" "Settings update response: $update_response"
-            echo "$update_response" | jq -r '.'
-            SETTINGS_UPDATED=1
+            break
         fi
-        
-        # Clear settings to prevent repeated application
+
+        local updates_json
+        updates_json=$(echo "$inverter_updates" | jq -c '.' 2>/dev/null)
+        if [[ -z "$updates_json" || "$updates_json" == "null" ]]; then
+            log_message "ERROR" "Settings helper value is not valid JSON. Skipping settings update."
+            return 1
+        fi
+
+        local merged_payload
+        if [[ -f "settings.json" ]]; then
+            merged_payload=$(jq -c --argjson upd "$updates_json" '
+              .data | {
+                sn,
+                safetyType,
+                battMode,
+                solarSell,
+                pvMaxLimit,
+                energyMode,
+                peakAndVallery,
+                sysWorkMode,
+                sellTime1, sellTime2, sellTime3, sellTime4, sellTime5, sellTime6,
+                sellTime1Pac, sellTime2Pac, sellTime3Pac, sellTime4Pac, sellTime5Pac, sellTime6Pac,
+                cap1, cap2, cap3, cap4, cap5, cap6,
+                sellTime1Volt, sellTime2Volt, sellTime3Volt, sellTime4Volt, sellTime5Volt, sellTime6Volt,
+                sellTime1En, sellTime2En, sellTime3En, sellTime4En, sellTime5En, sellTime6En,
+                zeroExportPower,
+                solarMaxSellPower,
+                gridPeakShaving,
+                lowVoltCrossEn: "undefined",
+                generatorStartCap,
+                time1on: (if .time1on == "true" or .time1on == true then true else "false" end),
+                time2on: (if .time2on == "true" or .time2on == true then true else "false" end),
+                time3on: (if .time3on == "true" or .time3on == true then true else "false" end),
+                time4on: (if .time4on == "true" or .time4on == true then true else "false" end),
+                time5on: (if .time5on == "true" or .time5on == true then true else "false" end),
+                time6on: (if .time6on == "true" or .time6on == true then true else "false" end),
+                genTime1on, genTime2on, genTime3on, genTime4on, genTime5on, genTime6on,
+                batteryLowCap,
+                mondayOn: (.mondayOn == "true" or .mondayOn == true),
+                tuesdayOn: (.tuesdayOn == "true" or .tuesdayOn == true),
+                wednesdayOn: (.wednesdayOn == "true" or .wednesdayOn == true),
+                thursdayOn: (.thursdayOn == "true" or .thursdayOn == true),
+                fridayOn: (.fridayOn == "true" or .fridayOn == true),
+                saturdayOn: (.saturdayOn == "true" or .saturdayOn == true),
+                sundayOn: (.sundayOn == "true" or .sundayOn == true)
+              } + $upd
+            ' settings.json 2>/dev/null)
+        fi
+
+        if [[ -z "$merged_payload" || "$merged_payload" == "null" ]]; then
+            log_message "WARN" "Could not merge with settings.json, falling back to raw helper payload"
+            merged_payload="$updates_json"
+        fi
+
+        log_message "INFO" "Applying merged settings update payload (fast loop $((fast_loop + 1))/$max_fast_loops)"
+        log_message "DEBUG" "Settings payload (compact): $merged_payload"
+
+        local update_response
+        update_response=$(curl -s -k -X POST \
+            -H "Content-Type: application/json" \
+            -H "authorization: Bearer $ServerAPIBearerToken" \
+            "https://api.sunsynk.net/api/v1/common/setting/${CONFIG[sunsynk_serial]}/set" \
+            -d "$merged_payload")
+        log_message "DEBUG" "Settings update response: $update_response"
+        echo "$update_response" | jq -r '.'
+
+        # Update local settings.json so the next phase merges cleanly on top
+        if [[ -f "settings.json" ]]; then
+            local updated_local
+            updated_local=$(jq -c --argjson upd "$updates_json" '.data = (.data + $upd)' settings.json 2>/dev/null)
+            if [[ -n "$updated_local" && "$updated_local" != "null" ]]; then
+                echo "$updated_local" > settings.json
+            fi
+        fi
+
+        # Clear settings to signal Home Assistant to send the next phase
         log_message "INFO" "Clearing temporary settings"
         curl -s -k -X POST \
             -H "Authorization: Bearer ${CONFIG[HA_LongLiveToken]}" \
             -H "Content-Type: application/json" \
             -d '{"attributes": {"unit_of_measurement": "", "friendly_name": "solarsynk_inverter_settings"}, "state": ""}' \
             "$HTTP_Connect_Type://${CONFIG[Home_Assistant_IP]}:${CONFIG[Home_Assistant_PORT]}/api/states/input_text.solarsynk_inverter_settings" > /dev/null
-    fi
+
+        ((fast_loop++))
+        log_message "INFO" "Waiting 5 seconds to check for next settings phase..."
+        sleep 5
+    done
 }
 
 # =============================================================================
@@ -850,13 +873,8 @@ main_loop() {
             log_message "ERROR" "Data processing failed"
         fi
         
-        if [[ $SETTINGS_UPDATED -eq 1 ]]; then
-            log_message "INFO" "Settings were updated — doing a quick 5-second recheck"
-            sleep 5
-        else
-            log_message "INFO" "All Done! Waiting ${CONFIG[Refresh_rate]} seconds to rinse and repeat"
-            sleep "${CONFIG[Refresh_rate]}"
-        fi
+        log_message "INFO" "All Done! Waiting ${CONFIG[Refresh_rate]} seconds to rinse and repeat"
+        sleep "${CONFIG[Refresh_rate]}"
     done
 }
 
