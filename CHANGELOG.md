@@ -1,4 +1,7 @@
 ### 2026/12/24
+Version "3.4.4" - Reduce API calls
+
+### 2026/12/24
 Version "3.4.3" - Reduce API calls
 
 ### 2026/12/24

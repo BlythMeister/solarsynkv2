@@ -705,10 +705,12 @@ handle_inverter_settings() {
         return 0
     fi
 
-    # Settings-only fast loop: reuses existing bearer token and local settings.json
-    # so multi-phase updates don't re-authenticate or re-fetch all 8 sensor endpoints.
+    # Collect all pending JSON phases from input_text into a single merged object
+    # before making one POST /set call to the Sunsynk API.
     local max_fast_loops=10
     local fast_loop=0
+    local accumulated_updates="{}"
+    local has_updates=0
 
     while (( fast_loop < max_fast_loops )); do
         local inverter_updates
@@ -721,7 +723,7 @@ handle_inverter_settings() {
             if (( fast_loop == 0 )); then
                 log_message "INFO" "Helper entity has no value. No inverter settings will be changed."
             else
-                log_message "INFO" "No more pending settings updates. Returning to normal refresh cycle."
+                log_message "INFO" "No more pending settings phases. Ready to post combined update."
             fi
             break
         fi
@@ -729,13 +731,32 @@ handle_inverter_settings() {
         local updates_json
         updates_json=$(echo "$inverter_updates" | jq -c '.' 2>/dev/null)
         if [[ -z "$updates_json" || "$updates_json" == "null" ]]; then
-            log_message "ERROR" "Settings helper value is not valid JSON. Skipping settings update."
+            log_message "ERROR" "Settings helper value is not valid JSON. Skipping phase."
             return 1
         fi
 
+        # Merge this phase into accumulated_updates
+        accumulated_updates=$(jq -c -n --argjson base "$accumulated_updates" --argjson upd "$updates_json" '$base + $upd')
+        has_updates=1
+        log_message "INFO" "Queued settings phase $((fast_loop + 1)): $updates_json"
+
+        # Clear settings immediately so Home Assistant sends the next phase
+        log_message "INFO" "Clearing temporary settings"
+        curl -s -k -X POST \
+            -H "Authorization: Bearer ${CONFIG[HA_LongLiveToken]}" \
+            -H "Content-Type: application/json" \
+            -d '{"attributes": {"unit_of_measurement": "", "friendly_name": "solarsynk_inverter_settings"}, "state": ""}' \
+            "$HTTP_Connect_Type://${CONFIG[Home_Assistant_IP]}:${CONFIG[Home_Assistant_PORT]}/api/states/input_text.solarsynk_inverter_settings" > /dev/null
+
+        ((fast_loop++))
+        log_message "INFO" "Waiting 5 seconds to check for next settings phase..."
+        sleep 5
+    done
+
+    if [[ $has_updates -eq 1 ]]; then
         local merged_payload
         if [[ -f "settings.json" ]]; then
-            merged_payload=$(jq -c --argjson upd "$updates_json" '
+            merged_payload=$(jq -c --argjson upd "$accumulated_updates" '
               .data | {
                 sn,
                 safetyType,
@@ -775,11 +796,12 @@ handle_inverter_settings() {
         fi
 
         if [[ -z "$merged_payload" || "$merged_payload" == "null" ]]; then
-            log_message "WARN" "Could not merge with settings.json, falling back to raw helper payload"
-            merged_payload="$updates_json"
+            log_message "WARN" "Could not merge with settings.json, falling back to accumulated payload"
+            merged_payload="$accumulated_updates"
         fi
 
-        log_message "INFO" "Applying merged settings update payload (fast loop $((fast_loop + 1))/$max_fast_loops)"
+        log_message "INFO" "Applying combined settings update payload ($fast_loop phases merged)"
+        log_message "DEBUG" "Combined overrides: $accumulated_updates"
         log_message "DEBUG" "Settings payload (compact): $merged_payload"
 
         local update_response
@@ -790,28 +812,7 @@ handle_inverter_settings() {
             -d "$merged_payload")
         log_message "DEBUG" "Settings update response: $update_response"
         echo "$update_response" | jq -r '.'
-
-        # Update local settings.json so the next phase merges cleanly on top
-        if [[ -f "settings.json" ]]; then
-            local updated_local
-            updated_local=$(jq -c --argjson upd "$updates_json" '.data = (.data + $upd)' settings.json 2>/dev/null)
-            if [[ -n "$updated_local" && "$updated_local" != "null" ]]; then
-                echo "$updated_local" > settings.json
-            fi
-        fi
-
-        # Clear settings to signal Home Assistant to send the next phase
-        log_message "INFO" "Clearing temporary settings"
-        curl -s -k -X POST \
-            -H "Authorization: Bearer ${CONFIG[HA_LongLiveToken]}" \
-            -H "Content-Type: application/json" \
-            -d '{"attributes": {"unit_of_measurement": "", "friendly_name": "solarsynk_inverter_settings"}, "state": ""}' \
-            "$HTTP_Connect_Type://${CONFIG[Home_Assistant_IP]}:${CONFIG[Home_Assistant_PORT]}/api/states/input_text.solarsynk_inverter_settings" > /dev/null
-
-        ((fast_loop++))
-        log_message "INFO" "Waiting 5 seconds to check for next settings phase..."
-        sleep 5
-    done
+    fi
 }
 
 # =============================================================================
