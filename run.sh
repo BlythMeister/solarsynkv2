@@ -811,6 +811,15 @@ handle_inverter_settings() {
             "https://api.sunsynk.net/api/v1/common/setting/${CONFIG[sunsynk_serial]}/set" \
             -d "$merged_payload")
         log_message "DEBUG" "Settings update response: $update_response"
+        # Immediately re-read and push updated sensors to Home Assistant
+        log_message "INFO" "Waiting 5 seconds before refreshing sensors after settings update..."
+        sleep 5
+        if fetch_api_data && parse_json_data; then
+            send_all_sensors_to_ha
+            log_message "INFO" "Post-update sensor refresh complete"
+        else
+            log_message "WARN" "Post-update sensor refresh failed; will retry on next loop"
+        fi
         echo "$update_response" | jq -r '.'
     fi
 }
