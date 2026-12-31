@@ -1,3 +1,6 @@
+### 2026/12/31
+Version "3.4.5" - Immediately refresh sensors 5 seconds after inverter settings update instead of waiting for the next Refresh_rate cycle
+
 ### 2026/12/24
 Version "3.4.4" - Reduce API calls
 
